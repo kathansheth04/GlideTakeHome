@@ -1,10 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { trpc } from "@/lib/trpc/client";
 import Link from "next/link";
+import { validateEmail, emailValidator } from "@/lib/email-validation";
+import { stateCodeValidator } from "@/lib/state-validation";
+import { phoneNumberValidator, validatePhoneNumber } from "@/lib/phone-validation";
+import { passwordValidator } from "@/lib/password-validation";
 
 type SignupFormData = {
   email: string;
@@ -25,19 +29,46 @@ export default function SignupPage() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
+  const [emailNormalized, setEmailNormalized] = useState(false);
+  const [hasAttemptedValidation, setHasAttemptedValidation] = useState(false);
 
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isSubmitted },
     watch,
     trigger,
-  } = useForm<SignupFormData>();
+    setValue,
+  } = useForm<SignupFormData>({
+    mode: "onSubmit",
+    reValidateMode: "onSubmit",
+    shouldFocusError: false,
+  });
   const signupMutation = trpc.auth.signup.useMutation();
 
   const password = watch("password");
+  const emailValue = watch("email");
+
+  // Check if email needs normalization
+  useEffect(() => {
+    if (emailValue && typeof emailValue === "string") {
+      const validation = validateEmail(emailValue);
+      
+      // Check if email was converted to lowercase (has uppercase letters)
+      if (validation.isValid && emailValue !== emailValue.toLowerCase()) {
+        setEmailNormalized(true);
+        // Normalize the email in the form without triggering validation
+        setValue("email", validation.normalizedEmail, { shouldValidate: false });
+      } else {
+        setEmailNormalized(false);
+      }
+    } else {
+      setEmailNormalized(false);
+    }
+  }, [emailValue, setValue]);
 
   const nextStep = async () => {
+    setHasAttemptedValidation(true);
     let fieldsToValidate: (keyof SignupFormData)[] = [];
 
     if (step === 1) {
@@ -55,9 +86,32 @@ export default function SignupPage() {
   const prevStep = () => setStep(step - 1);
 
   const onSubmit = async (data: SignupFormData) => {
+    setHasAttemptedValidation(true);
     try {
       setError("");
-      await signupMutation.mutateAsync(data);
+      
+      // Validate and normalize email before submission
+      const emailValidation = validateEmail(data.email);
+      if (!emailValidation.isValid) {
+        setError(emailValidation.error || "Invalid email address");
+        return;
+      }
+      
+      // Validate and normalize phone number before submission
+      const phoneValidation = validatePhoneNumber(data.phoneNumber);
+      if (!phoneValidation.isValid) {
+        setError(phoneValidation.error || "Invalid phone number");
+        return;
+      }
+      
+      // Use normalized email and phone number
+      const normalizedData = {
+        ...data,
+        email: emailValidation.normalizedEmail,
+        phoneNumber: phoneValidation.normalizedPhone,
+      };
+      
+      await signupMutation.mutateAsync(normalizedData);
       router.push("/dashboard");
     } catch (err: any) {
       setError(err.message || "Something went wrong");
@@ -82,15 +136,17 @@ export default function SignupPage() {
                 <input
                   {...register("email", {
                     required: "Email is required",
-                    pattern: {
-                      value: /^\S+@\S+$/i,
-                      message: "Invalid email address",
-                    },
+                    validate: emailValidator,
                   })}
                   type="email"
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                 />
-                {errors.email && <p className="mt-1 text-sm text-red-600">{errors.email.message}</p>}
+                {hasAttemptedValidation && errors.email && <p className="mt-1 text-sm text-red-600">{errors.email.message}</p>}
+                {emailNormalized && !errors.email && (
+                  <p className="mt-1 text-sm text-blue-600">
+                    Email will be stored in lowercase format.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -100,22 +156,12 @@ export default function SignupPage() {
                 <input
                   {...register("password", {
                     required: "Password is required",
-                    minLength: {
-                      value: 8,
-                      message: "Password must be at least 8 characters",
-                    },
-                    validate: {
-                      notCommon: (value) => {
-                        const commonPasswords = ["password", "12345678", "qwerty"];
-                        return !commonPasswords.includes(value.toLowerCase()) || "Password is too common";
-                      },
-                      hasNumber: (value) => /\d/.test(value) || "Password must contain a number",
-                    },
+                    validate: passwordValidator,
                   })}
                   type="password"
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                 />
-                {errors.password && <p className="mt-1 text-sm text-red-600">{errors.password.message}</p>}
+                {hasAttemptedValidation && errors.password && <p className="mt-1 text-sm text-red-600">{errors.password.message}</p>}
               </div>
 
               <div>
@@ -130,7 +176,7 @@ export default function SignupPage() {
                   type="password"
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                 />
-                {errors.confirmPassword && (
+                {hasAttemptedValidation && errors.confirmPassword && (
                   <p className="mt-1 text-sm text-red-600">{errors.confirmPassword.message}</p>
                 )}
               </div>
@@ -149,7 +195,7 @@ export default function SignupPage() {
                     type="text"
                     className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                   />
-                  {errors.firstName && <p className="mt-1 text-sm text-red-600">{errors.firstName.message}</p>}
+                  {hasAttemptedValidation && errors.firstName && <p className="mt-1 text-sm text-red-600">{errors.firstName.message}</p>}
                 </div>
 
                 <div>
@@ -161,7 +207,7 @@ export default function SignupPage() {
                     type="text"
                     className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                   />
-                  {errors.lastName && <p className="mt-1 text-sm text-red-600">{errors.lastName.message}</p>}
+                  {hasAttemptedValidation && errors.lastName && <p className="mt-1 text-sm text-red-600">{errors.lastName.message}</p>}
                 </div>
               </div>
 
@@ -172,16 +218,13 @@ export default function SignupPage() {
                 <input
                   {...register("phoneNumber", {
                     required: "Phone number is required",
-                    pattern: {
-                      value: /^\d{10}$/,
-                      message: "Phone number must be 10 digits",
-                    },
+                    validate: phoneNumberValidator,
                   })}
                   type="tel"
-                  placeholder="1234567890"
+                  placeholder="+1234567890 or 1234567890"
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                 />
-                {errors.phoneNumber && <p className="mt-1 text-sm text-red-600">{errors.phoneNumber.message}</p>}
+                {hasAttemptedValidation && errors.phoneNumber && <p className="mt-1 text-sm text-red-600">{errors.phoneNumber.message}</p>}
               </div>
 
               <div>
@@ -189,11 +232,52 @@ export default function SignupPage() {
                   Date of Birth
                 </label>
                 <input
-                  {...register("dateOfBirth", { required: "Date of birth is required" })}
+                  {...register("dateOfBirth", {
+                    required: "Date of birth is required",
+                    validate: (value) => {
+                      if (!value) return "Date of birth is required";
+                      
+                      const birthDate = new Date(value);
+                      const today = new Date();
+                      
+                      // Check if date is valid
+                      if (isNaN(birthDate.getTime())) {
+                        return "Invalid date";
+                      }
+                      
+                      // Check if date is in the future
+                      if (birthDate > today) {
+                        return "Date of birth cannot be in the future";
+                      }
+                      
+                      // Check if person is at least 18 years old
+                      const age = today.getFullYear() - birthDate.getFullYear();
+                      const monthDiff = today.getMonth() - birthDate.getMonth();
+                      const dayDiff = today.getDate() - birthDate.getDate();
+                      
+                      // Calculate exact age considering month and day
+                      let exactAge = age;
+                      if (monthDiff < 0 || (monthDiff === 0 && dayDiff < 0)) {
+                        exactAge--;
+                      }
+                      
+                      if (exactAge < 18) {
+                        return "You must be at least 18 years old to create an account";
+                      }
+                      
+                      // Check for unreasonably old dates (e.g., more than 150 years ago)
+                      const maxAge = 150;
+                      if (exactAge > maxAge) {
+                        return "Please enter a valid date of birth";
+                      }
+                      
+                      return true;
+                    },
+                  })}
                   type="date"
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                 />
-                {errors.dateOfBirth && <p className="mt-1 text-sm text-red-600">{errors.dateOfBirth.message}</p>}
+                {hasAttemptedValidation && errors.dateOfBirth && <p className="mt-1 text-sm text-red-600">{errors.dateOfBirth.message}</p>}
               </div>
             </div>
           )}
@@ -216,7 +300,7 @@ export default function SignupPage() {
                   placeholder="123456789"
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                 />
-                {errors.ssn && <p className="mt-1 text-sm text-red-600">{errors.ssn.message}</p>}
+                {hasAttemptedValidation && errors.ssn && <p className="mt-1 text-sm text-red-600">{errors.ssn.message}</p>}
               </div>
 
               <div>
@@ -228,7 +312,7 @@ export default function SignupPage() {
                   type="text"
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                 />
-                {errors.address && <p className="mt-1 text-sm text-red-600">{errors.address.message}</p>}
+                {hasAttemptedValidation && errors.address && <p className="mt-1 text-sm text-red-600">{errors.address.message}</p>}
               </div>
 
               <div className="grid grid-cols-6 gap-4">
@@ -241,7 +325,7 @@ export default function SignupPage() {
                     type="text"
                     className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                   />
-                  {errors.city && <p className="mt-1 text-sm text-red-600">{errors.city.message}</p>}
+                  {hasAttemptedValidation && errors.city && <p className="mt-1 text-sm text-red-600">{errors.city.message}</p>}
                 </div>
 
                 <div className="col-span-1">
@@ -251,16 +335,19 @@ export default function SignupPage() {
                   <input
                     {...register("state", {
                       required: "State is required",
-                      pattern: {
-                        value: /^[A-Z]{2}$/,
-                        message: "Use 2-letter state code",
-                      },
+                      validate: stateCodeValidator,
                     })}
                     type="text"
                     placeholder="CA"
-                    className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
+                    maxLength={2}
+                    className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border uppercase"
+                    style={{ textTransform: "uppercase" }}
+                    onInput={(e) => {
+                      const target = e.target as HTMLInputElement;
+                      target.value = target.value.toUpperCase();
+                    }}
                   />
-                  {errors.state && <p className="mt-1 text-sm text-red-600">{errors.state.message}</p>}
+                  {hasAttemptedValidation && errors.state && <p className="mt-1 text-sm text-red-600">{errors.state.message}</p>}
                 </div>
 
                 <div className="col-span-2">
@@ -279,7 +366,7 @@ export default function SignupPage() {
                     placeholder="12345"
                     className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
                   />
-                  {errors.zipCode && <p className="mt-1 text-sm text-red-600">{errors.zipCode.message}</p>}
+                  {hasAttemptedValidation && errors.zipCode && <p className="mt-1 text-sm text-red-600">{errors.zipCode.message}</p>}
                 </div>
               </div>
             </div>

@@ -24,3 +24,20 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Input styling for dark mode */
+input,
+textarea,
+select {
+  background-color: white;
+  color: #171717;
+}
+
+@media (prefers-color-scheme: dark) {
+  input,
+  textarea,
+  select {
+    background-color: #1f1f1f;
+    color: #ededed;
+  }
+}

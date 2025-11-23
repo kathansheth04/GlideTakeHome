@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { trpc } from "@/lib/trpc/client";
 import Link from "next/link";
+import { validateEmail, emailValidator } from "@/lib/email-validation";
 
 type LoginFormData = {
   email: string;
@@ -19,13 +20,30 @@ export default function LoginPage() {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<LoginFormData>();
+  } = useForm<LoginFormData>({
+    mode: "onSubmit",
+    reValidateMode: "onSubmit",
+  });
   const loginMutation = trpc.auth.login.useMutation();
 
   const onSubmit = async (data: LoginFormData) => {
     try {
       setError("");
-      await loginMutation.mutateAsync(data);
+      
+      // Validate and normalize email before submission
+      const emailValidation = validateEmail(data.email);
+      if (!emailValidation.isValid) {
+        setError(emailValidation.error || "Invalid email address");
+        return;
+      }
+      
+      // Use normalized email (lowercase)
+      const normalizedData = {
+        ...data,
+        email: emailValidation.normalizedEmail,
+      };
+      
+      await loginMutation.mutateAsync(normalizedData);
       router.push("/dashboard");
     } catch (err: any) {
       setError(err.message || "Invalid credentials");
@@ -48,10 +66,7 @@ export default function LoginPage() {
               <input
                 {...register("email", {
                   required: "Email is required",
-                  pattern: {
-                    value: /^\S+@\S+$/i,
-                    message: "Invalid email address",
-                  },
+                  validate: emailValidator,
                 })}
                 type="email"
                 className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
